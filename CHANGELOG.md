@@ -2,6 +2,12 @@
 
 All notable changes to warp-tui are documented here.
 
+## [1.1.1] - 2026-12-23
+
+### Added
+
+- Release builds show their version next to the repository address.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added
@@ -36,5 +42,6 @@ All notable changes to warp-tui are documented here.
 - License changed to AGPL-3.0-only.
 - Updated dependencies: `serde_json`, `tokio`, `bytes`, `slab` and `tracing-subscriber`.
 
+[1.1.1]: https://github.com/mertssmnoglu/warp-tui/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/mertssmnoglu/warp-tui/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/mertssmnoglu/warp-tui/releases/tag/v1.0.0
