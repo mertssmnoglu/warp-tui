@@ -48,6 +48,13 @@ fn main() -> color_eyre::Result<()> {
     result
 }
 
+/// Full refresh (status + settings + registration + vnet) interval.
+const FULL_REFRESH_MS: u64 = 3000;
+/// Lightweight status-only poll interval.
+const FAST_POLL_MS: u64 = 1000;
+/// Status-only poll interval while force disconnect is on.
+const FAST_POLL_FORCE_MS: u64 = 250;
+
 #[derive(Debug)]
 pub struct App {
     running: bool,
@@ -55,13 +62,16 @@ pub struct App {
     warp_info: WarpInfo,
     refresh_interval_ms: u64,
     last_refresh: Instant,
+    last_fast_poll: Instant,
+    refresh_now: bool,
     mode_selection: Option<ListState>,
     force_disconnect: bool,
-    force_disconnect_kills: u32,
     input: Option<InputKind>,
     input_buf: String,
     message: Option<String>,
     show_details: bool,
+    show_help: bool,
+    cli_version: Option<String>,
     paused_at: Option<Instant>,
 }
 
@@ -81,15 +91,18 @@ impl App {
             running: false,
             warp_client,
             warp_info: WarpInfo::default(),
-            refresh_interval_ms: 1000,
+            refresh_interval_ms: FULL_REFRESH_MS,
             last_refresh: Instant::now(),
+            last_fast_poll: Instant::now(),
+            refresh_now: false,
             mode_selection: None,
             force_disconnect: false,
-            force_disconnect_kills: 0,
             input: None,
             input_buf: String::new(),
             message: None,
             show_details: false,
+            show_help: false,
+            cli_version: None,
             paused_at: None,
         }
     }
@@ -101,10 +114,12 @@ impl App {
         while self.running {
             terminal.draw(|frame| self.render(frame))?;
 
-            if self.should_auto_refresh() {
+            if self.refresh_now || self.should_auto_refresh() {
                 self.update_warp_status();
-                self.tick_force_disconnect();
+            } else if self.should_fast_poll() {
+                self.poll_status_fast();
             }
+            self.tick_force_disconnect();
 
             self.handle_crossterm_events()?;
         }
@@ -115,22 +130,59 @@ impl App {
         self.last_refresh.elapsed() >= Duration::from_millis(self.refresh_interval_ms)
     }
 
+    fn should_fast_poll(&self) -> bool {
+        let ms = if self.force_disconnect {
+            FAST_POLL_FORCE_MS
+        } else {
+            FAST_POLL_MS
+        };
+        self.last_fast_poll.elapsed() >= Duration::from_millis(ms)
+    }
+
+    /// Ask for a full refresh on the next loop turn, after the screen was redrawn.
+    fn request_refresh(&mut self) {
+        self.refresh_now = true;
+    }
+
+    fn track_paused(&mut self) {
+        let paused = self.warp_info.status == WarpStatus::Disconnected
+            && self
+                .warp_info
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case("paused"));
+        if paused {
+            if self.paused_at.is_none() {
+                self.paused_at = Some(Instant::now());
+            }
+        } else {
+            self.paused_at = None;
+        }
+    }
+
+    /// Cheap refresh: only `warp-cli status` (one process) for status and reason.
+    fn poll_status_fast(&mut self) {
+        match self.warp_client.get_status_fast_sync() {
+            Ok(info) => {
+                self.warp_info.status = info.status;
+                self.warp_info.reason = info.reason;
+                self.track_paused();
+            }
+            Err(e) => {
+                self.warp_info = WarpInfo::default();
+                self.paused_at = None;
+                self.message = Some(e.to_string());
+            }
+        }
+        self.last_fast_poll = Instant::now();
+    }
+
+    /// Full refresh: status, settings, registration and vnet.
     fn update_warp_status(&mut self) {
         match self.warp_client.get_status_sync() {
             Ok(info) => {
-                let paused = info.status == WarpStatus::Disconnected
-                    && info
-                        .reason
-                        .as_deref()
-                        .is_some_and(|r| r.eq_ignore_ascii_case("paused"));
-                if paused {
-                    if self.paused_at.is_none() {
-                        self.paused_at = Some(Instant::now());
-                    }
-                } else {
-                    self.paused_at = None;
-                }
                 self.warp_info = info;
+                self.track_paused();
             }
             Err(e) => {
                 self.warp_info = WarpInfo::default();
@@ -139,6 +191,8 @@ impl App {
             }
         }
         self.last_refresh = Instant::now();
+        self.last_fast_poll = self.last_refresh;
+        self.refresh_now = false;
     }
 
     fn tick_force_disconnect(&mut self) {
@@ -146,13 +200,13 @@ impl App {
             return;
         }
         match self.warp_client.disconnect_sync() {
-            Ok(()) => self.force_disconnect_kills += 1,
+            Ok(()) => {}
             Err(e) => {
                 self.message = Some(e.to_string());
                 self.force_disconnect = false;
             }
         }
-        self.update_warp_status();
+        self.poll_status_fast();
     }
 
     fn handle_connect(&mut self) {
@@ -162,7 +216,7 @@ impl App {
         } else {
             self.message = None;
         }
-        self.update_warp_status();
+        self.request_refresh();
     }
 
     fn handle_pause(&mut self) {
@@ -172,20 +226,18 @@ impl App {
         } else {
             self.message = Some("Paused".into());
         }
-        self.update_warp_status();
+        self.request_refresh();
     }
 
     fn handle_disconnect(&mut self) {
         self.force_disconnect = true;
-        self.force_disconnect_kills = 0;
         if let Err(e) = self.warp_client.disconnect_sync() {
             self.message = Some(e.to_string());
             self.force_disconnect = false;
         } else {
-            self.force_disconnect_kills = 1;
-            self.message = Some("Force disconnect on".into());
+            self.message = None;
         }
-        self.update_warp_status();
+        self.request_refresh();
     }
 
     fn start_auth_input(&mut self) {
@@ -397,6 +449,8 @@ impl App {
             self.render_input(frame, chunks[1], kind);
         } else if self.mode_selection.is_some() {
             self.render_mode_select(frame, chunks[1]);
+        } else if self.show_help {
+            self.render_help(frame, chunks[1]);
         } else if self.show_details {
             self.render_details(frame, chunks[1]);
         } else {
@@ -422,14 +476,59 @@ impl App {
             status_row[1],
         );
 
-        let keys = if self.show_details {
+        let keys = if self.show_help {
+            " h/esc close   q quit"
+        } else if self.show_details {
             " y copy ids   i/esc close   q quit"
         } else {
-            " c connect   p pause   d disconnect   a auth   i details   q quit"
+            " c connect   p pause   d disconnect   a auth   i details   h help   q quit"
         };
         frame.render_widget(
             Paragraph::new(keys).block(Block::bordered().title("Keys")),
             chunks[3],
+        );
+    }
+
+    fn open_help(&mut self) {
+        if self.cli_version.is_none() {
+            self.cli_version = Some(
+                self.warp_client
+                    .version_sync()
+                    .unwrap_or_else(|_| "unknown".into()),
+            );
+        }
+        self.show_help = true;
+    }
+
+    fn render_help(&self, frame: &mut Frame, area: Rect) {
+        let lines = vec![
+            Line::from("Pause vs. force disconnect").bold(),
+            Line::from(""),
+            Line::from(vec![
+                "p  Pause".bold(),
+                ": disconnects WARP once. WARP (or another app) may reconnect later.".into(),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                "d  Force disconnect".bold(),
+                ": disconnects and keeps disconnecting every time WARP reconnects,".into(),
+            ]),
+            Line::from("   It stays active until you press c (connect) or p (pause)."),
+            Line::from(""),
+            Line::from("c  Connect: turns force disconnect off and connects."),
+            Line::from(""),
+            Line::from("Press h or Esc to close this help."),
+            Line::from(""),
+            Line::from(format!(
+                "warp-cli version: {}",
+                self.cli_version.as_deref().unwrap_or("unknown")
+            )),
+        ];
+        frame.render_widget(
+            Paragraph::new(lines)
+                .block(Block::bordered().title("Help"))
+                .wrap(Wrap { trim: false }),
+            area,
         );
     }
 
@@ -483,11 +582,6 @@ impl App {
 
         let color = self.status_color();
         let reason = self.warp_info.reason.as_deref().unwrap_or("—");
-        let force = if self.force_disconnect {
-            format!("Force disconnect: ON ({})", self.force_disconnect_kills)
-        } else {
-            "Force disconnect: off".into()
-        };
         let connection = vec![
             Line::from(Span::styled(
                 self.warp_info.status.to_string(),
@@ -495,7 +589,6 @@ impl App {
             )),
             Line::from(format!("Reason: {reason}")),
             Line::from(self.auto_connect_line()),
-            Line::from(force),
         ];
         frame.render_widget(
             Paragraph::new(connection).block(
@@ -626,7 +719,7 @@ impl App {
     }
 
     fn handle_crossterm_events(&mut self) -> Result<()> {
-        if event::poll(Duration::from_millis(100))? {
+        if event::poll(Duration::from_millis(50))? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key_event(key),
                 Event::Paste(text) if self.input.is_some() => self.input_buf.push_str(&text),
@@ -671,6 +764,15 @@ impl App {
             return;
         }
 
+        if self.show_help {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('h') | KeyCode::Char('H') => self.show_help = false,
+                KeyCode::Char('q') => self.quit(),
+                _ => {}
+            }
+            return;
+        }
+
         if self.show_details {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('i') | KeyCode::Char('I') => {
@@ -692,7 +794,8 @@ impl App {
             KeyCode::Char('t') | KeyCode::Char('T') => self.start_token_input(),
             KeyCode::Char('u') | KeyCode::Char('U') => self.start_unenroll_confirm(),
             KeyCode::Char('i') | KeyCode::Char('I') => self.show_details = true,
-            KeyCode::Char('r') | KeyCode::Char('R') => self.update_warp_status(),
+            KeyCode::Char('h') | KeyCode::Char('H') => self.open_help(),
+            KeyCode::Char('r') | KeyCode::Char('R') => self.request_refresh(),
             KeyCode::Char('m') | KeyCode::Char('M') => self.handle_mode_selection(),
             _ => {}
         }
@@ -747,5 +850,113 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("clipboard command exited {status}"))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Serializes tests: spawning while another thread holds a freshly written
+    /// script open for writing fails with ETXTBSY.
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    /// Fake `warp-cli` that logs each invocation and always reports "Connected".
+    fn fake_cli(name: &str) -> (PathBuf, PathBuf, MutexGuard<'static, ()>) {
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("warp-tui-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls.log");
+        let bin = dir.join("warp-cli");
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n  \"--json status\") echo '{{\"status\":\"Connected\",\"reason\":null}}';;\n  \"--version\") echo 'warp-cli 9.9.9';;\nesac\nexit 0\n",
+            log.display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin, log, guard)
+    }
+
+    fn calls(log: &PathBuf) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn fast_poll_spawns_single_status_process() {
+        let (bin, log, _guard) = fake_cli("fast");
+        let mut app = App::with_client(WarpClient::with_binary(bin));
+        app.poll_status_fast();
+        assert_eq!(app.warp_info.status, WarpStatus::Connected);
+        assert_eq!(calls(&log), vec!["--json status"]);
+    }
+
+    #[test]
+    fn force_disconnect_tick_does_not_run_full_refresh() {
+        let (bin, log, _guard) = fake_cli("force");
+        let mut app = App::with_client(WarpClient::with_binary(bin));
+        app.warp_info.status = WarpStatus::Connected;
+        app.force_disconnect = true;
+        app.tick_force_disconnect();
+        assert_eq!(calls(&log), vec!["disconnect", "--json status"]);
+    }
+
+    #[test]
+    fn key_actions_defer_full_refresh() {
+        let (bin, log, _guard) = fake_cli("defer");
+        let mut app = App::with_client(WarpClient::with_binary(bin));
+        app.handle_disconnect();
+        assert!(app.refresh_now);
+        assert_eq!(calls(&log), vec!["disconnect"]);
+        app.update_warp_status();
+        assert!(!app.refresh_now);
+    }
+
+    #[test]
+    fn disconnect_key_is_an_action_not_a_toggle() {
+        let (bin, log, _guard) = fake_cli("action");
+        let mut app = App::with_client(WarpClient::with_binary(bin));
+        app.handle_disconnect();
+        assert!(app.force_disconnect);
+        assert_eq!(app.message, None);
+        app.handle_disconnect();
+        assert!(app.force_disconnect, "second d must not turn it off");
+        assert_eq!(calls(&log), vec!["disconnect", "disconnect"]);
+        app.handle_connect();
+        assert!(!app.force_disconnect, "c turns force disconnect off");
+    }
+
+    #[test]
+    fn help_opens_and_closes_with_h_and_esc() {
+        let (bin, _log, _guard) = fake_cli("help");
+        let mut app = App::with_client(WarpClient::with_binary(bin));
+        let press = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        app.running = true;
+        app.on_key_event(press(KeyCode::Char('h')));
+        assert!(app.show_help);
+        assert_eq!(app.cli_version.as_deref(), Some("warp-cli 9.9.9"));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("warp-cli version: warp-cli 9.9.9"));
+        app.on_key_event(press(KeyCode::Char('h')));
+        assert!(!app.show_help);
+        app.on_key_event(press(KeyCode::Char('h')));
+        app.on_key_event(press(KeyCode::Esc));
+        assert!(!app.show_help);
+        assert!(app.running, "Esc must close help, not quit");
     }
 }

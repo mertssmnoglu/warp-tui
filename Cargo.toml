@@ -1,10 +1,24 @@
 [package]
 name = "warp-tui"
-version = "1.0.0"
+version = "1.1.0"
 description = "Cloudflare Zero Trust WARP Terminal UI"
-authors = ["Mert Şişmanoğlu <mertssmnoglu@gmail.com>"]
+authors = ["Mert Şişmanoğlu <me@mertsismanoglu.com>"]
 license = "AGPL-3.0-only"
 edition = "2024"
+readme = "README.md"
+repository = "https://github.com/mertssmnoglu/warp-tui"
+homepage = "https://github.com/mertssmnoglu/warp-tui"
+keywords = ["cloudflare", "warp", "tui", "vpn", "zero-trust"]
+categories = ["command-line-utilities", "network-programming"]
+include = [
+    "/src/**",
+    "/examples/**",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+]
 
 [[bin]]
 name = "warp-tui"

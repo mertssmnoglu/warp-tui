@@ -29,7 +29,7 @@ Download and run the pre-built binary for your platform (x86_64 and arm64) direc
 curl -fsSL https://raw.githubusercontent.com/mertssmnoglu/warp-tui/main/scripts/install.sh | sh
 ```
 
-This installs `warp-tui` into `$HOME/.local/bin` by default. Set `INSTALL_DIR` to change the install location, or `VERSION` to install a specific release (e.g. `VERSION=v1.0.0`):
+This installs `warp-tui` into `$HOME/.local/bin` by default. Set `INSTALL_DIR` to change the install location, or `VERSION` to install a specific release (e.g. `VERSION=v1.1.0`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mertssmnoglu/warp-tui/main/scripts/install.sh | INSTALL_DIR=/usr/local/bin sh
@@ -47,7 +47,7 @@ Customize with environment variables before running:
 
 ```powershell
 $env:INSTALL_DIR = "C:\tools\warp-tui"
-$env:VERSION = "v1.0.0"
+$env:VERSION = "v1.1.0"
 irm https://raw.githubusercontent.com/mertssmnoglu/warp-tui/main/scripts/install.ps1 | iex
 ```
 
@@ -61,13 +61,25 @@ Customize with environment variables before running:
 
 ```bat
 set INSTALL_DIR=C:\tools\warp-tui
-set VERSION=v1.0.0
+set VERSION=v1.1.0
 curl -fsSL -o install.bat https://raw.githubusercontent.com/mertssmnoglu/warp-tui/main/scripts/install.bat && install.bat
 ```
 
 Both install into `%LOCALAPPDATA%\warp-tui\bin` by default and add it to your user `PATH`.
 
 Each GitHub Release also attaches a standalone binary and a `.zip` archive (binary + README + LICENSE) for every OS/architecture, so you can download either format directly from the [releases page](https://github.com/mertssmnoglu/warp-tui/releases/latest).
+
+### Cargo (crates.io)
+
+```bash
+cargo install warp-tui
+```
+
+Install a specific version:
+
+```bash
+cargo install warp-tui --version 1.1.0
+```
 
 ### From Source
 
@@ -103,9 +115,15 @@ chmod +x scripts/generate-warp-tui-desktop.sh
 ### Controls
 
 - **C** - Connect to WARP
-- **D** - Disconnect from WARP  
+- **P** - Pause (disconnect once, WARP may reconnect)
+- **D** - Disconnect and keep WARP disconnected (force disconnect) until **C** or **P** is pressed
 - **R** - Refresh status manually
+- **H** - Help: explains pause (**P**) vs. force disconnect (**D**); press **H** or **Esc** to close
 - **Q/Esc/Ctrl+C** - Quit application
+
+## Versioning
+
+This project follows [Semantic Versioning](https://semver.org). Git tags are `v<version>` (e.g. `v1.1.0`) and match the version in `Cargo.toml`; pushing such a tag builds the binaries for all platforms, creates the GitHub Release and publishes the crate to crates.io.
 
 ## Development
 
@@ -130,10 +148,13 @@ cargo test
 ## Technical Stack
 
 - **Language**: Rust (Edition 2024)
-- **TUI Framework**: Ratatui 0.29.0
-- **Terminal Handling**: Crossterm 0.28.1
-- **Async Runtime**: Tokio 1.0
+- **TUI Framework**: Ratatui 0.30
+- **Terminal Handling**: Crossterm 0.29
+- **Async Runtime**: Tokio 1.x
+- **Serialization**: Serde, serde_json (parsing `warp-cli --json` output)
 - **Error Handling**: color-eyre, thiserror
+- **Backend**: Cloudflare `warp-cli` (invoked as a subprocess)
+- **Platforms**: Linux, macOS, Windows (x86_64 and aarch64)
 
 ## Contributing
 

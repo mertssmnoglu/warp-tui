@@ -392,6 +392,24 @@ impl WarpClient {
     }
 
     /// Synchronous snapshot for the TUI dashboard
+    /// Output of `warp-cli --version`, first line only, e.g. "warp-cli 2026.9.3927.0".
+    pub fn version_sync(&self) -> WarpResult<String> {
+        let out = self.run_ok(&["--version"])?;
+        Ok(out.lines().next().unwrap_or_default().trim().to_owned())
+    }
+
+    /// Lightweight status check: a single `warp-cli status` call, no settings,
+    /// registration or vnet lookups.
+    pub fn get_status_fast_sync(&self) -> WarpResult<WarpInfo> {
+        match self.run_ok(&["--json", "status"]) {
+            Ok(stdout) => self.parse_status_json(&stdout),
+            Err(_) => {
+                let stdout = self.run_ok(&["status"])?;
+                self.parse_status_output(&stdout)
+            }
+        }
+    }
+
     pub fn get_status_sync(&self) -> WarpResult<WarpInfo> {
         let mut info = match self.run_ok(&["--json", "status"]) {
             Ok(stdout) => self.parse_status_json(&stdout)?,
