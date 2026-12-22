@@ -20,6 +20,15 @@ use warp_tui::{WarpClient, WarpInfo, WarpStatus, ensure_warp_cli};
 
 const REPO_URL: &str = "github.com/mertssmnoglu/warp-tui";
 
+/// The repository address, followed by the version on release builds.
+const FOOTER: &str = match option_env!("WARP_TUI_RELEASE") {
+    Some(_) => concat!(
+        "github.com/mertssmnoglu/warp-tui v",
+        env!("CARGO_PKG_VERSION")
+    ),
+    None => REPO_URL,
+};
+
 const AVAILABLE_MODES: &[&str] = &[
     "warp",
     "doh",
@@ -462,7 +471,7 @@ impl App {
             .direction(Direction::Horizontal)
             .constraints([
                 Constraint::Min(1),
-                Constraint::Length(REPO_URL.len() as u16 + 1),
+                Constraint::Length(FOOTER.len() as u16 + 1),
             ])
             .split(chunks[2]);
         frame.render_widget(
@@ -470,7 +479,7 @@ impl App {
             status_row[0],
         );
         frame.render_widget(
-            Paragraph::new(REPO_URL)
+            Paragraph::new(FOOTER)
                 .alignment(Alignment::Right)
                 .style(Style::default().fg(Color::DarkGray)),
             status_row[1],
